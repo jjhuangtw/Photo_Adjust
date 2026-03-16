@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>空拍機照片批次亮度調整</title>
+    <meta name="description" content="批次調整空拍機照片亮度，支援即時預覽與 EXIF 保留">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <!-- 標題 -->
+        <div class="header">
+            <div class="header-icon">🛸</div>
+            <h1>空拍機照片批次亮度調整</h1>
+            <p>選擇資料夾 → 調整亮度 → 一鍵批次處理</p>
+        </div>
+
+        <!-- 步驟1：選擇資料夾 -->
+        <div class="card">
+            <div class="card-title"><span class="icon">📂</span> 選擇照片資料夾</div>
+            <div class="input-group">
+                <input type="text" id="folderPath" placeholder="輸入資料夾路徑，例如：D:\空拍照片\2026-03-16">
+                <button class="btn btn-primary" id="btnBrowse" onclick="loadFolder()">
+                    <span>載入</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 檔案列表 -->
+        <div class="card" id="fileListCard" style="display:none;">
+            <div class="card-title"><span class="icon">🖼️</span> 照片清單</div>
+            <div class="file-stats" id="fileStats"></div>
+            <div class="file-grid" id="fileGrid"></div>
+        </div>
+
+        <!-- 步驟2：亮度設定 -->
+        <div class="card" id="brightnessCard" style="display:none;">
+            <div class="card-title"><span class="icon">☀️</span> 亮度調整</div>
+            <div class="brightness-control">
+                <div class="slider-row">
+                    <div class="slider-track">
+                        <input type="range" id="brightnessSlider" min="0.3" max="3.0" step="0.05" value="1.5">
+                        <div class="slider-labels">
+                            <span>較暗 0.3x</span>
+                            <span>原始 1.0x</span>
+                            <span>較亮 3.0x</span>
+                        </div>
+                    </div>
+                    <div class="brightness-value">
+                        <span id="brightnessDisplay">1.50</span><span class="unit">x</span>
+                    </div>
+                </div>
+                <div class="preset-buttons">
+                    <button class="preset-btn" onclick="setPreset(0.5)">🌑 很暗 0.5x</button>
+                    <button class="preset-btn" onclick="setPreset(0.8)">🌘 稍暗 0.8x</button>
+                    <button class="preset-btn" onclick="setPreset(1.0)">⚪ 原始 1.0x</button>
+                    <button class="preset-btn" onclick="setPreset(1.3)">🌤️ 稍亮 1.3x</button>
+                    <button class="preset-btn" onclick="setPreset(1.5)">☀️ 調亮 1.5x</button>
+                    <button class="preset-btn" onclick="setPreset(2.0)">🔆 很亮 2.0x</button>
+                    <button class="preset-btn" onclick="setPreset(2.5)">💡 超亮 2.5x</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 預覽 -->
+        <div class="card" id="previewCard" style="display:none;">
+            <div class="card-title"><span class="icon">👁️</span> 即時預覽（點擊照片後顯示）</div>
+            <div class="preview-container">
+                <div class="preview-panel">
+                    <h3>原始照片</h3>
+                    <div class="preview-image" id="previewOriginal">
+                        <span class="empty-state">點擊左側照片以預覽</span>
+                    </div>
+                </div>
+                <div class="preview-panel">
+                    <h3>調整後效果</h3>
+                    <div class="preview-image" id="previewAdjusted">
+                        <span class="empty-state">調整亮度後的效果</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 執行 -->
+        <div class="card" id="actionCard" style="display:none;">
+            <div class="card-title"><span class="icon">🚀</span> 批次處理</div>
+
+            <div class="progress-section" id="progressSection">
+                <div class="progress-bar-track">
+                    <div class="progress-bar-fill" id="progressBar" style="width: 0%"></div>
+                </div>
+                <div class="progress-info">
+                    <span class="progress-text" id="progressText">準備中...</span>
+                    <span class="progress-percent" id="progressPercent">0%</span>
+                </div>
+            </div>
+
+            <div class="result-section" id="resultSection">
+                <div class="result-banner success">
+                    <div class="result-icon">✅</div>
+                    <h3 id="resultTitle">處理完成</h3>
+                    <p id="resultDetail"></p>
+                    <div class="output-path" id="resultPath"></div>
+                </div>
+            </div>
+
+            <div class="action-bar">
+                <button class="btn btn-success" id="btnProcess" onclick="startProcess()">
+                    ⚡ 開始批次處理
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentFolder = '';
+        let fileList = [];
+        let selectedFile = null;
+
+        // ===== 載入資料夾 =====
+        async function loadFolder() {
+            const path = document.getElementById('folderPath').value.trim();
+            if (!path) {
+                showToast('請輸入資料夾路徑', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('btnBrowse');
+            btn.innerHTML = '<span class="spinner"></span>';
+            btn.disabled = true;
+
+            try {
+                const res = await fetch('/api/browse', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    showToast(data.error || '載入失敗', 'error');
+                    return;
+                }
+
+                currentFolder = data.path;
+                fileList = data.files;
+
+                renderFileList(data);
+                showCards();
+                showToast(`已載入 ${data.count} 張照片`, 'success');
+            } catch (err) {
+                showToast('連線錯誤：' + err.message, 'error');
+            } finally {
+                btn.innerHTML = '<span>載入</span>';
+                btn.disabled = false;
+            }
+        }
+
+        // ===== 顯示檔案列表 =====
+        function renderFileList(data) {
+            const stats = document.getElementById('fileStats');
+            const totalSize = data.files.reduce((sum, f) => sum + f.size, 0);
+            const sizeDisplay = totalSize > 1024 * 1024 * 1024
+                ? `${(totalSize / 1024 / 1024 / 1024).toFixed(1)} GB`
+                : `${(totalSize / 1024 / 1024).toFixed(0)} MB`;
+
+            stats.innerHTML = `
+                <div class="stat-item">
+                    <span class="stat-value">${data.count}</span>
+                    <span class="stat-label">張照片</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-value">${sizeDisplay}</span>
+                    <span class="stat-label">總大小</span>
+                </div>
+            `;
+
+            const grid = document.getElementById('fileGrid');
+            grid.innerHTML = data.files.map((f, i) => `
+                <div class="file-item" id="file-${i}" onclick="selectFile('${f.name}', ${i})">
+                    <div class="file-thumb" id="thumb-${i}">
+                        <span class="placeholder">📷</span>
+                    </div>
+                    <div class="file-name" title="${f.name}">${f.name}</div>
+                    <div class="file-size">${f.size_display}</div>
+                </div>
+            `).join('');
+
+            // 非同步載入縮圖
+            loadThumbnails(data.files);
+        }
+
+        async function loadThumbnails(files) {
+            // 一次載入最多前 30 張縮圖
+            const batch = files.slice(0, 30);
+            for (let i = 0; i < batch.length; i++) {
+                try {
+                    const res = await fetch('/api/thumbnail', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ path: currentFolder, filename: batch[i].name })
+                    });
+                    const data = await res.json();
+                    if (data.thumbnail) {
+                        const thumbEl = document.getElementById(`thumb-${i}`);
+                        if (thumbEl) {
+                            thumbEl.innerHTML = `<img src="data:image/jpeg;base64,${data.thumbnail}" alt="${batch[i].name}">`;
+                        }
+                    }
+                } catch(e) { /* 忽略單張縮圖錯誤 */ }
+            }
+        }
+
+        function showCards() {
+            document.getElementById('fileListCard').style.display = '';
+            document.getElementById('brightnessCard').style.display = '';
+            document.getElementById('previewCard').style.display = '';
+            document.getElementById('actionCard').style.display = '';
+            // 重置狀態
+            document.getElementById('progressSection').classList.remove('active');
+            document.getElementById('resultSection').classList.remove('active');
+        }
+
+        // ===== 選擇檔案預覽 =====
+        async function selectFile(filename, index) {
+            // 移除舊選取
+            document.querySelectorAll('.file-item.selected').forEach(el => el.classList.remove('selected'));
+            document.getElementById(`file-${index}`).classList.add('selected');
+            selectedFile = filename;
+
+            await loadPreview();
+        }
+
+        async function loadPreview() {
+            if (!selectedFile) return;
+
+            const factor = parseFloat(document.getElementById('brightnessSlider').value);
+
+            document.getElementById('previewOriginal').innerHTML = '<span class="spinner"></span>';
+            document.getElementById('previewAdjusted').innerHTML = '<span class="spinner"></span>';
+
+            try {
+                const res = await fetch('/api/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        path: currentFolder,
+                        filename: selectedFile,
+                        factor: factor
+                    })
+                });
+                const data = await res.json();
+
+                document.getElementById('previewOriginal').innerHTML =
+                    `<img src="data:image/jpeg;base64,${data.original}" alt="原始">`;
+                document.getElementById('previewAdjusted').innerHTML =
+                    `<img src="data:image/jpeg;base64,${data.adjusted}" alt="調整後">`;
+            } catch (err) {
+                document.getElementById('previewOriginal').innerHTML = '<span class="empty-state">載入失敗</span>';
+                document.getElementById('previewAdjusted').innerHTML = '<span class="empty-state">載入失敗</span>';
+            }
+        }
+
+        // ===== 亮度滑桿 =====
+        const slider = document.getElementById('brightnessSlider');
+        const display = document.getElementById('brightnessDisplay');
+
+        slider.addEventListener('input', () => {
+            display.textContent = parseFloat(slider.value).toFixed(2);
+        });
+
+        let previewDebounce = null;
+        slider.addEventListener('change', () => {
+            clearTimeout(previewDebounce);
+            previewDebounce = setTimeout(() => loadPreview(), 200);
+        });
+
+        function setPreset(value) {
+            slider.value = value;
+            display.textContent = value.toFixed(2);
+            clearTimeout(previewDebounce);
+            previewDebounce = setTimeout(() => loadPreview(), 200);
+        }
+
+        // ===== 批次處理 =====
+        async function startProcess() {
+            const factor = parseFloat(slider.value);
+            const btn = document.getElementById('btnProcess');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> 處理中...';
+
+            const progressSection = document.getElementById('progressSection');
+            const resultSection = document.getElementById('resultSection');
+            progressSection.classList.add('active');
+            resultSection.classList.remove('active');
+
+            // 模擬進度
+            let progress = 0;
+            const progressInterval = setInterval(() => {
+                progress = Math.min(progress + Math.random() * 15, 90);
+                updateProgress(progress, `正在處理照片...`);
+            }, 300);
+
+            try {
+                const res = await fetch('/api/process', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        path: currentFolder,
+                        factor: factor
+                    })
+                });
+                const data = await res.json();
+
+                clearInterval(progressInterval);
+
+                if (!res.ok) {
+                    showToast(data.error || '處理失敗', 'error');
+                    return;
+                }
+
+                updateProgress(100, '處理完成！');
+
+                setTimeout(() => {
+                    progressSection.classList.remove('active');
+                    resultSection.classList.add('active');
+                    document.getElementById('resultTitle').textContent =
+                        `✅ 成功處理 ${data.success} 張照片`;
+                    document.getElementById('resultDetail').textContent =
+                        data.errors > 0 ? `${data.errors} 張照片處理失敗` : '所有照片已順利處理完成';
+                    document.getElementById('resultPath').textContent =
+                        `📁 輸出位置：${data.output_dir}`;
+
+                    showToast(`批次處理完成！共 ${data.success} 張`, 'success');
+                }, 600);
+
+            } catch (err) {
+                clearInterval(progressInterval);
+                showToast('處理時發生錯誤：' + err.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '⚡ 開始批次處理';
+            }
+        }
+
+        function updateProgress(percent, text) {
+            document.getElementById('progressBar').style.width = percent + '%';
+            document.getElementById('progressPercent').textContent = Math.round(percent) + '%';
+            document.getElementById('progressText').textContent = text;
+        }
+
+        // ===== Toast =====
+        function showToast(message, type) {
+            const existing = document.querySelector('.toast');
+            if (existing) existing.remove();
+
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            document.body.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateX(40px)';
+                toast.style.transition = '0.3s ease';
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // ===== Enter 鍵載入 =====
+        document.getElementById('folderPath').addEventListener('keydown', e => {
+            if (e.key === 'Enter') loadFolder();
+        });
+    </script>
+</body>
+</html>
